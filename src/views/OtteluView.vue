@@ -142,19 +142,29 @@
                   event.type ? `event-${event.type}` : '',
                 ]"
               >
-                <div class="timeline-time-box">{{ event.event_time }}</div>
+                <div class="timeline-time-box">
+                  <template v-if="event.type === 'goal'">
+                    <i :class="getEventTypeIcon(event)"></i>
+                    <strong class="goal-score">{{ event.goalScore }}</strong>
+                    <span class="goal-separator">·</span>
+                  </template>
+                  <template v-else-if="event.type === 'penalty'">
+                    <i :class="getEventTypeIcon(event)"></i>
+                    <template v-if="getPenaltyMinutes(event)">
+                      <strong>{{ getPenaltyMinutes(event) }}</strong>
+                      <span class="goal-separator">·</span>
+                    </template>
+                  </template>
+                  <span>{{ event.event_time }}</span>
+                </div>
                 <div class="timeline-entry-body">
                   <div class="timeline-entry-top">
                     <span class="timeline-team-tag">
                       {{ getEventSideLabel(event) }}
                     </span>
                     <span class="timeline-event-tag" :class="event.type">
-                      <i :class="getEventTypeIcon(event)"></i>
-                      <template v-if="event.type === 'goal'">
-                        <strong class="goal-score">{{ event.goalScore }}</strong>
-                        <span class="goal-separator">·</span>
-                        <span>{{ event.event_time || "-" }}</span>
-                        <span class="goal-separator">·</span>
+                      <i v-if="!isCompactEvent(event)" :class="getEventTypeIcon(event)"></i>
+                      <template v-if="isCompactEvent(event)">
                         <template v-if="canLinkEventPlayer(event)">
                           <router-link
                             v-if="isHomeClubEvent(event)"
@@ -173,12 +183,24 @@
                           </a>
                         </template>
                         <span v-else>{{ getEventPlayerName(event) }}</span>
+                        <span v-if="event.assist_player_name" class="goal-assist">
+                          (<router-link
+                            v-if="canLinkEventPlayer(event) && event.assist_player_id"
+                            :to="{ name: 'PelaajaView', params: { player_id: event.assist_player_id } }"
+                            class="player-link"
+                          >{{ event.assist_player_name }}</router-link
+                          ><template v-else>{{ event.assist_player_name }}</template>)
+                        </span>
+                        <span
+                          v-if="event.type === 'penalty' && getPenaltyReason(event)"
+                          class="goal-assist"
+                        >({{ getPenaltyReason(event) }})</span>
                       </template>
                       <template v-else>{{ getEventTypeLabel(event) }}</template>
                     </span>
                   </div>
 
-                  <div v-if="event.type !== 'goal'" class="timeline-player">
+                  <div v-if="!isCompactEvent(event)" class="timeline-player">
                     <template v-if="canLinkEventPlayer(event)">
                       <router-link
                         v-if="isHomeClubEvent(event)"
@@ -201,7 +223,10 @@
                     </template>
                   </div>
 
-                  <div v-if="getEventDescription(event)" class="timeline-description">
+                  <div
+                    v-if="!isCompactEvent(event) && getEventDescription(event)"
+                    class="timeline-description"
+                  >
                     {{ getEventDescription(event) }}
                   </div>
                 </div>
@@ -577,13 +602,25 @@ export default {
           homeLineup = root.lineups[homeId] || [];
           awayLineup = root.lineups[awayId] || [];
         }
+        // Syötöt ovat erillisiä "syotto"-tapahtumia, jotka viittaavat maaliin connected_event_id:llä
+        const assistsByGoal = {};
+        (root.events || [])
+          .filter((e) => e.code === "syotto" && e.connected_event_id && e.connected_event_id !== "0")
+          .forEach((e) => {
+            assistsByGoal[String(e.connected_event_id)] = e;
+          });
         const allEvents = [
-          ...(root.goals || []).map((g) => ({
-            ...g,
-            type: "goal",
-            event_time: g.time,
-            team: g.team_id,
-          })),
+          ...(root.goals || []).map((g) => {
+            const assist = assistsByGoal[String(g.event_id)];
+            return {
+              ...g,
+              type: "goal",
+              event_time: g.time,
+              team: g.team_id,
+              assist_player_id: assist?.player_id || "",
+              assist_player_name: assist?.player_name || "",
+            };
+          }),
           ...(root.events || [])
             .filter(
               (e) =>
@@ -731,6 +768,19 @@ export default {
     },
     getEventDescription(event) {
       return event.description || event.code || event.reason || "";
+    },
+    // Maalit ja jäähyt esitetään tiiviisti yhdellä rivillä
+    isCompactEvent(event) {
+      return event.type === "goal" || event.type === "penalty";
+    },
+    // Jäähyn pituus koodista, esim. "2min" → "2 min"
+    getPenaltyMinutes(event) {
+      const match = String(event.code || "").match(/(\d+)\s*min/i);
+      return match ? `${match[1]} min` : "";
+    },
+    // Jäähyn syy selkokielisenä, esim. "Estäminen" (lyhenne "EST" varalla)
+    getPenaltyReason(event) {
+      return (event.description_text || event.description || event.reason || "").trim();
     },
     getEventTypeLabel(event) {
       if (event.type === "goal") return "Maali";
@@ -1347,6 +1397,11 @@ export default {
 
 /* ── Time box ─────────────────────────────────────── */
 .timeline-time-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  white-space: nowrap;
   min-width: 3.8rem;
   padding: 0.42rem 0.6rem;
   border-radius: 999px;
@@ -1449,6 +1504,11 @@ export default {
 .timeline-event-tag.goal {
   background: rgba(16, 185, 129, 0.14);
   color: #047857;
+}
+
+.goal-assist {
+  font-weight: 400;
+  opacity: 0.85;
 }
 
 /* Penalty tag: always amber */
